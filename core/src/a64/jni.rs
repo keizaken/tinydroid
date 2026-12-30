@@ -128,6 +128,31 @@ fn returned(vm: &mut Vm, st: &[u32], r: Result<u64, Ref>) -> NRes {
     Ok(0)
 }
 fn invoke(m: MethodId, a: &[u32], t: u8, o: Ref) -> NRes { Err(Trap::call(m, a).then(returned, &[t as u32, o], 2).catching().retry()) }
+/// A string that native code allocated and then gave its constructor: the factory made another object, because the
+/// letters lie in the object itself and the allocated one has no room for them. Every reference native code holds to
+/// the allocated one is pointed at the made one, as the placeholder in Java code is replaced.
+fn string_made(vm: &mut Vm, st: &[u32], r: Result<u64, Ref>) -> NRes {
+    match r {
+        Ok(v) => {
+            let (old, new) = (st[0], v as u32);
+            if old != new {
+                for g in vm.globals.iter_mut() {
+                    if *g == old { *g = new; }
+                    else if *g != 0 && vm.heap.layouts[vm.heap.class_of(*g) as usize].kind == K_REF && vm.heap.r32(*g, vm.heap.referent_off) == old { vm.heap.wref(*g, vm.heap.referent_off, new); }
+                }
+                for c in vm.proc().ctx.values_mut() {
+                    for l in c.locals.iter_mut() { if *l == old { *l = new; } }
+                    if c.exc == old { c.exc = new; }
+                }
+            }
+            let c = vm.ctx().unwrap();
+            c.cpu.w(0, 0);
+            c.cpu.v[0] = [0, 0];
+        }
+        Err(e) => { let c = vm.ctx().unwrap(); c.exc = e; c.cpu.w(0, 0); c.cpu.v[0] = [0, 0]; }
+    }
+    Ok(0)
+}
 /// A class of the system that is ready for use, and a new object of it for native code
 pub(super) fn ready(vm: &mut Vm, class: &str) -> Result<ClassId, Trap> { let k = vm.boot(class); let t = vm.t(); vm.ensure_init(t, k)?; Ok(k) }
 pub(super) fn make(vm: &mut Vm, k: ClassId, sig: &str, a: &[u32]) -> NRes { let o = vm.heap.new_obj(k); let m = vm.method(k, "<init>", sig); let mut v = vec![o]; v.extend(a); invoke(m, &v, b'N', o) }
@@ -145,8 +170,13 @@ fn call(vm: &mut Vm, c: &mut Ctx, t: u8, kind: u8, mode: u8) -> NRes {
     }
     let o = deref(vm, c, c.cpu.x[1]);
     if o == 0 { return Err(Trap::New("Ljava/lang/NullPointerException;", format!("JNI call on null: {}", vm.mpretty(m)))); }
-    a.insert(0, o);
     let m = if kind == 1 { m } else { let oc = vm.heap.class_of(o); vm.select(oc, m) };
+    if vm.mth(m).class == vm.k.string && vm.mth(m).flags & MF_CTOR != 0 && vm.heap.class_of(o) == vm.k.string {
+        // strings come out of the factory, also when native code allocated one first and calls its constructor
+        let f = crate::natives::lang::string_factory(vm, m);
+        return Err(Trap::call(f, &a).then(string_made, &[o], 1).catching().retry());
+    }
+    a.insert(0, o);
     invoke(m, &a, t, 0)
 }
 /// The field that a jfieldID is, if it is one: all that is known about the field is in it

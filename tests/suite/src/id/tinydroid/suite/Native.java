@@ -36,6 +36,7 @@ class Native {
     @CriticalNative static native double third(double x);
     static native int register(); static native boolean describe(Runnable r); static native int letters();
     static native int itself(int[] large, int[] small);
+    static native String allocated();
     /** A part of an open file, or a whole one by its name, played by OpenSL ES: 0, or which step went wrong */
     static native int song(int fd, long off, long len, String path, int ms);
     static void all(Suite s) {
@@ -106,6 +107,11 @@ class Native {
         // the frame of a proxy stands in no file
         s.test("a large array comes as itself", () -> { int[] a = new int[100000], b = new int[4]; for (int k = 0; k < 2; k++) { a[0] = 0; Suite.eq(itself(a, b), 4); Suite.eq(a[0] + a[99999] + b[0], 3); System.gc(); } });
         s.test("letters beyond ASCII in the C library", () -> Suite.eq(Integer.toHexString(letters()), "1ffff"));
+        s.test("a string allocated in native code", () -> {
+            StringBuilder b = new StringBuilder();
+            for (int i = 0; i < 100; i++) b.append((char) ('a' + i % 26));
+            Suite.eq(allocated(), b.toString());
+        });
         s.test("native code describes what came out of a proxy", () -> Suite.eq(describe((Runnable) java.lang.reflect.Proxy.newProxyInstance(Native.class.getClassLoader(), new Class<?>[] { Runnable.class }, (p, m, a) -> { throw new IllegalStateException("this one is described"); })), true));
         s.test("a mapped file that grows, moves and is emptied", () -> {
             java.io.File f = new java.io.File(s.getCacheDir(), "grows.db"); long at = grows(f.getPath(), 0); Suite.eq(at > 0, true);

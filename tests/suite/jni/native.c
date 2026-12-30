@@ -621,6 +621,41 @@ unsigned char Java_id_tinydroid_suite_Native_describe(void ***env, void *cls, vo
     return had;
 }
 
+// A string that native code allocates first and gives its bytes afterwards, as some libraries do: it is the same object
+// through another reference to it, whether that is local, global or weak. 0 if anything went wrong.
+static void *allocated(void ***env, int plain) {
+    void **e = *env;
+    void *k = ((void *(*)(void *, const char *))e[6])(env, "java/lang/String");
+    void *m = ((void *(*)(void *, void *, const char *, const char *))e[33])(env, k, "<init>", "([B)V");
+    void *o = ((void *(*)(void *, void *))e[27])(env, k);
+    void *same = ((void *(*)(void *, void *))e[25])(env, o);
+    void *held = ((void *(*)(void *, void *))e[21])(env, o);
+    void *weak = ((void *(*)(void *, void *))e[226])(env, o);
+    void *b = ((void *(*)(void *, int))e[176])(env, 100);
+    char bytes[100];
+    for (int i = 0; i < 100; i++) bytes[i] = 'a' + i % 26;
+    ((void (*)(void *, void *, int, int, const char *))e[208])(env, b, 0, 100, bytes);
+    if (plain) ((void (*)(void *, void *, void *, ...))e[61])(env, o, m, b);
+    else ((void (*)(void *, void *, void *, void *, ...))e[91])(env, o, k, m, b);
+    if (((unsigned char (*)(void *))e[228])(env)) { ((void (*)(void *))e[17])(env); return 0; }
+    int ok = ((unsigned char (*)(void *, void *, void *))e[24])(env, same, o) && ((unsigned char (*)(void *, void *, void *))e[24])(env, held, o) && ((unsigned char (*)(void *, void *, void *))e[24])(env, weak, o);
+    ((void (*)(void *, void *))e[22])(env, held);
+    ((void (*)(void *, void *))e[227])(env, weak);
+    return ok ? o : 0;
+}
+void *Java_id_tinydroid_suite_Native_allocated(void ***env, void *cls) {
+    void *o = allocated(env, 0);
+    if (!o) return 0;
+    void *p = allocated(env, 1);
+    if (!p) return 0;
+    // the plain call made the same letters: its length and its ends say so
+    void **e = *env;
+    const char *s = ((const char *(*)(void *, void *, void *))e[169])(env, p, 0);
+    int ok = s && s[0] == 'a' && s[99] == 'v' && !s[100];
+    ((void (*)(void *, void *, const char *))e[170])(env, p, s);
+    return ok ? o : 0;
+}
+
 // letters that are not ASCII: the C library asks ICU's data for their kind, their capitals and their width. One bit for each right answer
 int iswalpha(unsigned), iswupper(unsigned), iswprint(unsigned), iswspace(unsigned), iswpunct(unsigned), iswdigit(unsigned), wcwidth(int); unsigned towupper(unsigned), towlower(unsigned);
 int Java_id_tinydroid_suite_Native_letters(void) {
