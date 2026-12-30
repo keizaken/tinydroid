@@ -96,15 +96,21 @@ impl Ext {
 pub fn handle<T>(v: T) -> u64 { Box::into_raw(Box::new(v)) as u64 }
 /// And the end of it. 0 is what a peer has whose constructor threw: its finalizer comes all the same.
 pub fn free<T>(p: i64) { if p != 0 { unsafe { drop(Box::from_raw(p as usize as *mut T)) } } }
-thread_local! { static ENDS: std::cell::RefCell<Vec<u64>> = const { std::cell::RefCell::new(vec![]) }; }
+/// Global, not thread-local: finalizers are registered on the thread that creates the peer,
+/// but NativeAllocationRegistry runs them on its daemon thread, where a thread-local
+/// registry would be empty and our own free function would be looked for in the app's libraries.
+static ENDS: std::sync::Mutex<Vec<u64>> = std::sync::Mutex::new(vec![]);
 /// The address of a function of ours that Java may call with a number (`free_native`): others are looked for in the app's own libraries.
 fn end(f: fn(u64)) -> u64 {
     let f = f as usize as u64;
-    ENDS.with(|e| { let mut e = e.borrow_mut(); if !e.contains(&f) { e.push(f); } });
+    { let mut e = ENDS.lock().unwrap(); if !e.contains(&f) { e.push(f); } }
     f
 }
 /// Address of a function that frees such an object.
 pub fn finalizer<T>() -> u64 { fn d<T>(p: u64) { free::<T>(p as i64) } end(d::<T>) }
+/// A free function that frees nothing: for peers whose number is not a box of ours
+/// (an input channel number, say), where freeing it as one would corrupt the heap.
+pub fn noop_end() -> u64 { fn d(_p: u64) {} end(d) }
 /// A number for Java that stands for something that is shared. As long as anybody has a part in it nothing else gets the same number: a Paint
 /// takes the number of its shader for the shader, and would not notice another one.
 pub fn shared<T>(v: std::rc::Rc<T>) -> u64 { std::rc::Rc::into_raw(v) as u64 }
@@ -144,7 +150,7 @@ pub fn load_library(vm: &mut Vm, f: &str, l: u32, _lo: Ref) -> NRes { a64::jni::
 /// What a NativeAllocationRegistry does at the end: with a function of ours, or one of the app's own library.
 pub fn free_native(vm: &mut Vm, f: u64, p: u64) -> NRes {
     if f == 0 || p == 0 { return Ok(0); }
-    if !ENDS.with(|e| e.borrow().contains(&f)) { return a64::proc::call(vm, f, &[p], |_, _, _| Ok(0), &[]); }
+    if !ENDS.lock().unwrap().contains(&f) { return a64::proc::call(vm, f, &[p], |_, _, _| Ok(0), &[]); }
     let f: fn(u64) = unsafe { std::mem::transmute(f as usize) };
     f(p);
     Ok(0)

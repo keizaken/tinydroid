@@ -229,6 +229,8 @@ pub fn inject(vm: &mut Vm, e: InputEv) {
 
 pub fn register(n: &mut Nats) {
     n.class("Landroid/view/InputChannel;");
+    // mPtr is a channel number, not a box of ours: the finalizer must free nothing
+    n.n("nativeGetFinalizer", |_, _| Ok(crate::noop_end()));
     // mPtr is a channel number shared by both ends of the pair
     n.n("nativeOpenInputChannelPair", |vm, _| {
         vm.ext.fw.chans.push(0);
